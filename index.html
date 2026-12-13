@@ -108,7 +108,7 @@
 
 
 var API_URL = 'https://script.google.com/macros/s/AKfycbxj70zkhC52IV9r2xCUiMj5SUwQ7xKNEdwjY-cbfsf_d3eFmA7RowZXd_HY0mtUr2CFMA/exec';
-var CLIENT_VERSION = '0.2.0';
+var CLIENT_VERSION = '0.2.1';
 var SAMPLE_RATE = 16000;
 
 var CLIENT_MESSAGES = {
@@ -149,7 +149,7 @@ async function start() {
   if (S.session) enterMain(); else { S.view = 'login'; render(); }
   setInterval(pump, 15000);
   setInterval(autoRefresh, 30000);
-  window.addEventListener('online', pump);
+  window.addEventListener('online', onOnline);
   document.addEventListener('visibilitychange', onVisibility);
 }
 
@@ -177,6 +177,7 @@ function call(action, params, timeoutMs) {
       if (done) return; done = true; clearTimeout(timer);
       if (!r || typeof r !== 'object') r = { ok: false, code: 'E-NET-01', message: CLIENT_MESSAGES['E-NET-01'], retry: true };
       if (!r.ok) noteError(r.code, action);
+      if (r.ok) clearTransientMsg();
       if (!r.ok && r.code === 'E-AUTH-03' && action !== 'login') sessionExpired();
       resolve(r);
     }
@@ -197,6 +198,15 @@ function call(action, params, timeoutMs) {
       finish({ ok: false, code: 'E-NET-01', message: CLIENT_MESSAGES['E-NET-01'], retry: true });
     }
   });
+}
+
+ 
+var TRANSIENT_CODES = { 'E-NET-01': true, 'E-NET-02': true, 'E-SYS-02': true, 'E-AI-01': true };
+function clearTransientMsg() {
+  if (!S.msg || !TRANSIENT_CODES[S.msg.code]) return;
+  S.msg = null;
+  if (S.rec.state === 'recording' || S.rec.state === 'paused') return;
+  setTimeout(render, 0);
 }
 
 function noteError(code, action) {
@@ -350,11 +360,13 @@ function viewRec() {
   }
   var st = S.rec.state;
   if (st === 'idle' || st === 'starting') {
-    h += '<div class="seg">';
-    (S.boot.templates || []).forEach(function (t) {
-      h += '<button class="' + (S.type === t.typeId ? 'on' : '') + '" data-act="type" data-id="' + esc(t.typeId) + '">' + esc(t.name) + '</button>';
-    });
-    h += '</div>';
+    if ((S.boot.templates || []).length > 1) {
+      h += '<div class="seg">';
+      (S.boot.templates || []).forEach(function (t) {
+        h += '<button class="' + (S.type === t.typeId ? 'on' : '') + '" data-act="type" data-id="' + esc(t.typeId) + '">' + esc(t.name) + '</button>';
+      });
+      h += '</div>';
+    }
     h += '<button class="recbtn" data-act="recStart" aria-label="録音開始"' + (st === 'starting' ? ' disabled' : '') + '></button>';
     h += '<p class="center" style="font-size:22px;font-weight:700">' + (st === 'starting' ? 'マイクを準備しています…' : '押して録音開始') + '</p>';
     h += '<p class="center sub">最大' + Math.round(maxSec() / 60) + '分（自動で止まります）</p>';
@@ -526,6 +538,12 @@ async function recRedo() {
   render();
 }
 
+function onOnline() {
+  clearTransientMsg();
+  pump();
+  if (S.view === 'main' && S.tab === 'list' && !S.detail && !S.detailLoading) loadList(true);
+}
+
 function onVisibility() {
   if (document.visibilityState === 'hidden' && (S.rec.state === 'recording' || S.rec.state === 'paused')) recStop('interrupted');
   if (document.visibilityState === 'visible') { pump(); autoRefresh(); }
@@ -612,6 +630,8 @@ async function loadQueue() {
 var pumping = false;
 async function pump() {
   if (pumping || !S.session || S.view !== 'main' || !navigator.onLine) return;
+  
+  if (S.msg && TRANSIENT_CODES[S.msg.code]) call('status', { draftIds: [] }, 15000);
   pumping = true;
   try {
     var items = await DB.all();
@@ -704,7 +724,10 @@ function autoRefresh() {
 
 function viewList() {
   var h = '';
-  if (!S.list) return h + '<div class="spinner"></div><p class="center">読み込み中…</p>';
+  if (!S.list) {
+    if (S.msg && TRANSIENT_CODES[S.msg.code]) return h + '<button class="btn-sub" data-act="refresh">もう一度読み込む</button>';
+    return h + '<div class="spinner"></div><p class="center">読み込み中…</p>';
+  }
   var c = S.list.counts;
   var isAdmin = S.session.staff.role === 'admin';
   h += '<div class="seg"><button class="' + (S.filter === 'open' ? 'on' : '') + '" data-act="filter" data-f="open">まだ転記していない</button>' +
