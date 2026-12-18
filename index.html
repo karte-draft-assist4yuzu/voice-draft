@@ -82,6 +82,7 @@
   .sec .empty { color: var(--sub); }
   .sec button { min-width: 120px; }
   .sec button.done { background: var(--green-bg); border-color: var(--green); color: var(--green); font-weight: 700; }
+  .sec.tr { background: #fafaf7; border-style: dashed; }
   mark { background: var(--yellow-bg); border-bottom: 3px solid #e0b400; padding: 0 2px; }
   details { margin: 12px 0; }
   summary { cursor: pointer; font-size: 17px; color: var(--blue); min-height: 44px; display: flex; align-items: center; }
@@ -108,7 +109,7 @@
 
 
 var API_URL = 'https://script.google.com/macros/s/AKfycbxj70zkhC52IV9r2xCUiMj5SUwQ7xKNEdwjY-cbfsf_d3eFmA7RowZXd_HY0mtUr2CFMA/exec';
-var CLIENT_VERSION = '0.2.1';
+var CLIENT_VERSION = '0.2.2';
 var SAMPLE_RATE = 16000;
 
 var CLIENT_MESSAGES = {
@@ -333,7 +334,7 @@ function viewMain() {
   var st = S.session.staff;
   var h = '<header class="top"><span class="who">' + esc(st.name) + ' さん</span>' +
     '<button data-act="help">？ 使い方</button><button data-act="logout">ログアウト</button></header>';
-  if (S.boot && S.boot.version && S.boot.version !== CLIENT_VERSION) {
+  if (S.boot && S.boot.version && !sameLine(S.boot.version, CLIENT_VERSION)) {
     h += banner({ type: 'warn', text: '新しい版があります。アプリを閉じて開き直してください。' });
   }
   h += banner(S.msg);
@@ -760,19 +761,25 @@ async function openDetail(id) {
 function viewDetail() {
   if (S.detailLoading) return '<div class="spinner"></div><p class="center">開いています…</p>';
   var d = S.detail;
+  var secs = d.sections || [];
   var h = '<p><button class="btn-small" data-act="closeDetail">← 一覧へ戻る</button></p>';
   h += '<h1 style="margin-bottom:4px">' + fmtTime(d.createdAt) + '　' + esc(d.typeName || '') + '</h1>';
   h += banner({ type: 'warn', text: 'AIが作った下書きです。必ず内容を確認してから電子カルテに転記してください。黄色の [要確認] は特に確認してください。' });
   (d.warnings || []).forEach(function (w) { h += banner({ type: 'warn', text: w }); });
-  (d.sections || []).forEach(function (s, i) {
+  secs.forEach(function (s, i) {
     var has = !!(s.text && s.text.trim());
     var done = d.copied[i];
     h += '<div class="sec"><div class="head"><b>' + esc(s.name) + '</b>' +
       (has ? '<button class="' + (done ? 'done' : '') + '" data-act="copySec" data-i="' + i + '">' + (done ? 'コピーしました ✓' : 'コピー') + '</button>' : '') +
       '</div><div class="body' + (has ? '' : ' empty') + '">' + (has ? markCheck(s.text) : '（話された内容なし）') + '</div></div>';
   });
-  h += '<div class="stack"><button class="btn-sub" data-act="copyAll">' + (d.copied.all ? '全部コピーしました ✓' : '全部まとめてコピー') + '</button></div>';
-  h += '<details><summary>文字起こしの全文を見る</summary><div class="sec"><div class="head"><b>全文</b><button data-act="copyTranscript">' + (d.copied.tr ? 'コピーしました ✓' : 'コピー') + '</button></div><div class="body">' + markCheck(d.transcript || '') + '</div></div></details>';
+  
+  var hasTr = !!(d.transcript && d.transcript.trim());
+  h += '<div class="sec tr"><div class="head"><b>文字起こし全文</b>' +
+    (hasTr ? '<button class="' + (d.copied.tr ? 'done' : '') + '" data-act="copyTranscript">' + (d.copied.tr ? 'コピーしました ✓' : 'コピー') + '</button>' : '') +
+    '</div><div class="body' + (hasTr ? '' : ' empty') + '">' + (hasTr ? markCheck(d.transcript) : '（文字起こしなし）') + '</div></div>';
+  var allLabel = secs.length > 0 && secs.length <= 5 ? secs.map(function (s) { return shortName(s.name); }).join('・') + 'をまとめてコピー' : '全項目をまとめてコピー';
+  h += '<div class="stack"><button class="btn-sub" data-act="copyAll">' + (d.copied.all ? 'まとめてコピーしました ✓' : esc(allLabel)) + '</button></div>';
   h += '<div class="stack" style="margin-top:20px">';
   if (d.status === 'copied') {
     h += '<div class="banner ok" style="text-align:center;font-weight:700">転記済みです ✓</div>' +
@@ -787,6 +794,12 @@ function viewDetail() {
 
 function markCheck(text) {
   return esc(text).replace(/\[要確認\]/g, '<mark>[要確認]</mark>');
+}
+
+ 
+function shortName(name) {
+  var s = String(name === undefined || name === null ? '' : name).replace(/[（(][^）)]*[）)]/g, '').trim();
+  return s || String(name || '');
 }
 
 async function doCopy(text, key, btn) {
@@ -859,7 +872,7 @@ function showPinModal(name, pin) {
 function showHelp() {
   openModal('<h2>使い方</h2><ol style="padding-left:24px">' +
     '<li><b>スマホ</b>：「録音」で記録の種類を選び、赤い丸を押して話す。終わったら止めて「送る」。</li>' +
-    '<li><b>パソコン・iPad</b>：「受け取り」で下書きを開き、項目ごとに「コピー」して電子カルテに貼り付ける。</li>' +
+    '<li><b>パソコン・iPad</b>：「受け取り」で下書きを開き、項目ごとに「コピー」して電子カルテに貼り付ける。文字起こしの全文も、同じ並びの「コピー」から取れる。</li>' +
     '<li>確認して貼り付けたら「転記しました」を押す。下書きは24時間で自動的に消えます。</li></ol>' +
     '<h2>うまく動かないとき</h2><ol style="padding-left:24px">' +
     '<li>アプリを閉じて、開き直す。</li>' +
@@ -942,7 +955,8 @@ var ACTIONS = {
   closeDetail: function () { S.detail = null; S.msg = null; render(); loadList(true); },
   copySec: function (el) { var i = Number(el.dataset.i); doCopy(S.detail.sections[i].text, i, el); },
   copyAll: function (el) {
-    var text = S.detail.sections.filter(function (s) { return s.text && s.text.trim(); }).map(function (s) { return s.name + '\n' + s.text; }).join('\n\n');
+    
+    var text = (S.detail.sections || []).filter(function (s) { return s.text && s.text.trim(); }).map(function (s) { return shortName(s.name) + '\n' + s.text; }).join('\n\n');
     doCopy(text || S.detail.transcript || '', 'all', el);
   },
   copyTranscript: function (el) { doCopy(S.detail.transcript || '', 'tr', el); },
@@ -1059,6 +1073,8 @@ function fmtTime(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-
 function maxSec() { return (S.boot && S.boot.maxSeconds) || 300; }
 function typeName(id) { var t = (S.boot.templates || []).filter(function (x) { return x.typeId === id; })[0]; return t ? t.name : id; }
 function inFrame() { try { return window.self !== window.top; } catch (e) { return true; } }
+ 
+function sameLine(a, b) { return String(a).split('.').slice(0, 2).join('.') === String(b).split('.').slice(0, 2).join('.'); }
 function newId() {
   if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
   var a = new Uint8Array(16); crypto.getRandomValues(a);
